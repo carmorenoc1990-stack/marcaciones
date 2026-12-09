@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marcaciones</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: auto; padding: 16px; background: #111; color: #eee; }
+  input, select, button { width: 100%; padding: 12px; margin: 6px 0; font-size: 16px; border-radius: 8px; border: 1px solid #444; box-sizing: border-box; background: #222; color: #eee; }
+  button { background: #10b981; color: #000; font-weight: bold; border: none; }
+  button:disabled { opacity: .5; }
+  #mapa { height: 240px; border-radius: 8px; margin: 8px 0; }
+  video, canvas { width: 100%; border-radius: 8px; }
+  .msg { padding: 10px; border-radius: 8px; margin-top: 8px; background: #222; }
+</style>
+</head>
+<body>
+<h2>Registro de marcación</h2>
+
+<select id="modo">
+  <option value="presencial">Presencial</option>
+  <option value="remoto">Trabajo remoto</option>
+</select>
+<select id="marcacion">
+  <option value="entrada">Entrada</option>
+  <option value="salida">Salida</option>
+</select>
+<select id="tipo">
+  <option value="DNI">DNI</option>
+  <option value="CE">CE</option>
+</select>
+<input id="documento" inputmode="numeric" placeholder="Número de documento">
+<input id="nombres" placeholder="Nombres">
+<input id="apellidos" placeholder="Apellidos">
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas" style="display:none"></canvas>
+<button id="btnCamara" onclick="iniciarCamara()">Activar cámara</button>
+
+<div id="mapa"></div>
+<button id="btnMarcar" onclick="marcar()" disabled>Registrar marcación</button>
+<div id="msg" class="msg" style="display:none"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxS06TtQYN9LXDTnD1J9ATbPE-8c9aPbhka7hwkw7xhCh9e8OT6sbUGuKq1jdJja2C_/exec';
+
+let stream = null;
+let mapa = null;
+
+function msg(texto) {
+  const el = document.getElementById('msg');
+  el.style.display = 'block';
+  el.textContent = texto;
+}
+
+async function llamarServidor(datos) {
+  const resp = await fetch(APPS_SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(datos)
+  });
+  const r = await resp.json();
+  if (!r.ok) throw new Error(r.error);
+  return r;
+}
+
+async function iniciarCamara() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    document.getElementById('video').srcObject = stream;
+    document.getElementById('btnCamara').style.display = 'none';
+    document.getElementById('btnMarcar').disabled = false;
+  } catch (e) {
+    msg('No se pudo activar la cámara. Revise los permisos del navegador.');
+  }
+}
+
+function obtenerUbicacion() {
+  return new Promise((res, rej) => {
+    navigator.geolocation.getCurrentPosition(
+      p => res(p.coords),
+      () => rej(new Error('Active la ubicación del celular y vuelva a intentar.')),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+
+function capturarFoto() {
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const escala = 640 / video.videoWidth;
+  canvas.width = 640;
+  canvas.height = video.videoHeight * escala;
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.7);
+}
+
+function dibujarMapa(coords, ref) {
+  if (mapa) mapa.remove();
+  mapa = L.map('mapa').setView([coords.latitude, coords.longitude], 17);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(mapa);
+  L.marker([coords.latitude, coords.longitude]).addTo(mapa).bindPopup('Tu ubicación');
+  L.circle([ref.lat, ref.lng], { radius: ref.radio, color: '#10b981', fillOpacity: 0.15 }).addTo(mapa);
+}
+
+async function marcar() {
+  const btn = document.getElementById('btnMarcar');
+  const d = {
+    modo: document.getElementById('modo').value,
+    marcacion: document.getElementById('marcacion').value,
+    tipo: document.getElementById('tipo').value,
+    documento: document.getElementById('documento').value.trim(),
+    nombres: document.getElementById('nombres').value.trim(),
+    apellidos: document.getElementById('apellidos').value.trim()
+  };
+
+  try {
+    btn.disabled = true;
+    msg('Obteniendo ubicación...');
+    const coords = await obtenerUbicacion();
+
+    const ref = await llamarServidor({ accion: 'referencia', tipo: d.tipo, documento: d.documento, modo: d.modo });
+    dibujarMapa(coords, ref);
+
+    msg('Registrando marcación...');
+    const r = await llamarServidor({
+      ...d,
+      accion: 'marcar',
+      lat: coords.latitude,
+      lng: coords.longitude,
+      precision: coords.accuracy,
+      foto: capturarFoto()
+    });
+    msg(`Marcación ${r.resultado === 'VALIDA' ? 'válida' : 'con observación: ' + r.resultado}. ` +
+        `Hora: ${r.hora}. Distancia: ${r.distancia} m.`);
+  } catch (e) {
+    msg(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
