@@ -13,6 +13,15 @@
   #mapa { height: 240px; border-radius: 8px; margin: 8px 0; }
   video, canvas { width: 100%; border-radius: 8px; }
   .msg { padding: 10px; border-radius: 8px; margin-top: 8px; background: #222; }
+
+  /* Pantalla de confirmación a pantalla completa */
+  #confirmacion { position: fixed; inset: 0; background: #0b1f17; display: none; align-items: center; justify-content: center; z-index: 1000; padding: 24px; box-sizing: border-box; }
+  .caja { text-align: center; max-width: 420px; width: 100%; }
+  .check { width: 140px; height: 140px; border-radius: 50%; background: #10b981; color: #000; font-size: 90px; line-height: 140px; margin: 0 auto 24px; animation: aparece .4s ease-out; }
+  @keyframes aparece { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  #confTitulo { font-size: 26px; color: #fff; margin: 0 0 12px; }
+  #confDetalle { font-size: 18px; color: #bbb; white-space: pre-line; margin: 0 0 24px; }
+  #confBoton { background: #fff; color: #000; }
 </style>
 </head>
 <body>
@@ -42,12 +51,23 @@
 <button id="btnMarcar" onclick="marcar()" disabled>Registrar marcación</button>
 <div id="msg" class="msg" style="display:none"></div>
 
+<!-- Confirmación a pantalla completa -->
+<div id="confirmacion">
+  <div class="caja">
+    <div class="check">✔</div>
+    <h2 id="confTitulo"></h2>
+    <p id="confDetalle"></p>
+    <button id="confBoton" onclick="volverInicio()">Listo</button>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxS06TtQYN9LXDTnD1J9ATbPE-8c9aPbhka7hwkw7xhCh9e8OT6sbUGuKq1jdJja2C_/exec';
 
 let stream = null;
 let mapa = null;
+let temporizador = null;
 
 function msg(texto) {
   const el = document.getElementById('msg');
@@ -108,6 +128,35 @@ function dibujarMapa(coords, ref) {
   L.circle([ref.lat, ref.lng], { radius: ref.radio, color: '#10b981', fillOpacity: 0.15 }).addTo(mapa);
 }
 
+function mostrarConfirmacion(tipoMarcacion, r) {
+  const tipo = tipoMarcacion === 'entrada' ? 'entrada' : 'salida';
+  document.getElementById('confTitulo').textContent = `Se registró la ${tipo} satisfactoriamente`;
+
+  let detalle = `Hora: ${r.hora}`;
+  if (r.resultado !== 'VALIDA') {
+    detalle += `\nObservación: ${r.resultado}`;
+  }
+  document.getElementById('confDetalle').textContent = detalle;
+
+  document.getElementById('confirmacion').style.display = 'flex';
+
+  // Vuelve al inicio solo, después de 4 segundos
+  clearTimeout(temporizador);
+  temporizador = setTimeout(volverInicio, 4000);
+}
+
+function volverInicio() {
+  clearTimeout(temporizador);
+  document.getElementById('confirmacion').style.display = 'none';
+  document.getElementById('msg').style.display = 'none';
+  document.getElementById('documento').value = '';
+  document.getElementById('nombres').value = '';
+  document.getElementById('apellidos').value = '';
+  if (mapa) { mapa.remove(); mapa = null; }
+  document.getElementById('documento').focus();
+  window.scrollTo(0, 0);
+}
+
 async function marcar() {
   const btn = document.getElementById('btnMarcar');
   const d = {
@@ -136,8 +185,9 @@ async function marcar() {
       precision: coords.accuracy,
       foto: capturarFoto()
     });
-    msg(`Marcación ${r.resultado === 'VALIDA' ? 'válida' : 'con observación: ' + r.resultado}. ` +
-        `Hora: ${r.hora}. Distancia: ${r.distancia} m.`);
+
+    document.getElementById('msg').style.display = 'none';
+    mostrarConfirmacion(d.marcacion, r);
   } catch (e) {
     msg(e.message);
   } finally {
